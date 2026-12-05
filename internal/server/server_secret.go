@@ -4,6 +4,8 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+
+	"github.com/cbeuw/Cloak/internal/ecdh"
 )
 
 type ServerKeyType string
@@ -62,11 +64,11 @@ func ServerSecretFromConfig(b []byte) (*ServerSecret, error) {
 func (serverSecret *ServerSecret) ToKeyExchanger() (KeyExchanger, error) {
 	switch serverSecret.Type {
 	case X25519:
-		if len(serverSecret.Secret) != 32 {
-			return nil, errInvalidSecretLength
+		pv, err := ecdh.UnmarshalPriv(serverSecret.Secret)
+		if err != nil {
+			return nil, fmt.Errorf("creating key exchanger: %w", err)
 		}
-		var pv [32]byte
-		copy(pv[:], serverSecret.Secret)
+
 		return &X25519KeyExchanger{staticPv: pv}, nil
 	default:
 		return nil, fmt.Errorf("%w: %v", errUnknownKeyType, serverSecret.Type)

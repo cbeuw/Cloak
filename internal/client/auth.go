@@ -32,7 +32,7 @@ func makeAuthenticationPayload(authInfo AuthInfo) (ret authenticationPayload, sh
 	if err != nil {
 		log.Panicf("failed to generate ephemeral key pair: %v", err)
 	}
-	copy(ret.randPubKey[:], ecdh.Marshal(ephPub))
+	copy(ret.randPubKey[:], ephPub[:])
 
 	plaintext := make([]byte, 48)
 	copy(plaintext, authInfo.UID)

@@ -29,19 +29,24 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 package ecdh
 
 import (
-	"crypto"
+	"errors"
 	"io"
 
 	"golang.org/x/crypto/curve25519"
 )
 
-func GenerateKey(rand io.Reader) (crypto.PrivateKey, crypto.PublicKey, error) {
+var ErrInvalidKeyLength = errors.New("invalid key length")
+
+type X25519PrivateKey [32]byte
+type X25519PublicKey [32]byte
+
+func GenerateKey(rand io.Reader) (X25519PrivateKey, X25519PublicKey, error) {
 	var pub, priv [32]byte
 	var err error
 
 	_, err = io.ReadFull(rand, priv[:])
 	if err != nil {
-		return nil, nil, err
+		return [32]byte{}, [32]byte{}, err
 	}
 
 	priv[0] &= 248
@@ -50,29 +55,29 @@ func GenerateKey(rand io.Reader) (crypto.PrivateKey, crypto.PublicKey, error) {
 
 	curve25519.ScalarBaseMult(&pub, &priv)
 
-	return &priv, &pub, nil
+	return priv, pub, nil
 }
 
-func Marshal(p crypto.PublicKey) []byte {
-	pub := p.(*[32]byte)
-	return pub[:]
-}
-
-func Unmarshal(data []byte) (crypto.PublicKey, bool) {
-	var pub [32]byte
+func UnmarshalPriv(data []byte) (X25519PrivateKey, error) {
 	if len(data) != 32 {
-		return nil, false
+		return X25519PrivateKey{}, ErrInvalidKeyLength
 	}
 
-	copy(pub[:], data)
-	return &pub, true
+	var priv [32]byte
+	copy(priv[:], data)
+	return priv, nil
 }
 
-func GenerateSharedSecret(privKey crypto.PrivateKey, pubKey crypto.PublicKey) ([]byte, error) {
-	var priv, pub *[32]byte
+func UnmarshalPub(data []byte) (X25519PublicKey, error) {
+	if len(data) != 32 {
+		return X25519PublicKey{}, ErrInvalidKeyLength
+	}
 
-	priv = privKey.(*[32]byte)
-	pub = pubKey.(*[32]byte)
+	var pub [32]byte
+	copy(pub[:], data)
+	return pub, nil
+}
 
-	return curve25519.X25519(priv[:], pub[:])
+func GenerateSharedSecret(privKey X25519PrivateKey, pubKey X25519PublicKey) ([]byte, error) {
+	return curve25519.X25519(privKey[:], pubKey[:])
 }

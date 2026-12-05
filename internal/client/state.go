@@ -1,7 +1,6 @@
 package client
 
 import (
-	"crypto"
 	"encoding/json"
 	"fmt"
 	"io/ioutil"
@@ -62,7 +61,7 @@ type AuthInfo struct {
 	ProxyMethod      string
 	EncryptionMethod byte
 	Unordered        bool
-	ServerPubKey     crypto.PublicKey
+	ServerPubKey     ecdh.X25519PublicKey
 	MockDomain       string
 	WorldState       common.WorldState
 }
@@ -179,11 +178,13 @@ func (raw *RawConfig) ProcessRawConfig(worldState common.WorldState) (local Loca
 	if len(raw.PublicKey) == 0 {
 		return nullErr("PublicKey")
 	}
-	pub, ok := ecdh.Unmarshal(raw.PublicKey)
-	if !ok {
-		err = fmt.Errorf("failed to unmarshal Public key")
+
+	var pub ecdh.X25519PublicKey
+	pub, err = ecdh.UnmarshalPub(raw.PublicKey)
+	if err != nil {
 		return
 	}
+
 	auth.ServerPubKey = pub
 	auth.WorldState = worldState
 

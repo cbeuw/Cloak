@@ -16,7 +16,5 @@ func generateUID() string {
 
 func generateKeyPair() (string, string) {
 	staticPv, staticPub, _ := ecdh.GenerateKey(rand.Reader)
-	marshPub := ecdh.Marshal(staticPub)
-	marshPv := staticPv.(*[32]byte)[:]
-	return base64.StdEncoding.EncodeToString(marshPub), base64.StdEncoding.EncodeToString(marshPv)
+	return base64.StdEncoding.EncodeToString(staticPub[:]), base64.StdEncoding.EncodeToString(staticPv[:])
 }
