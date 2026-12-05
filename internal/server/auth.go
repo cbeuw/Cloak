@@ -23,7 +23,7 @@ type ClientInfo struct {
 
 type authFragments struct {
 	sharedSecret      [32]byte
-	randPubKey        [32]byte
+	random            [32]byte
 	ciphertextWithTag [64]byte
 }
 
@@ -36,7 +36,7 @@ var ErrTimestampOutOfWindow = errors.New("timestamp is outside of the accepting 
 // decryptClientInfo checks if a the authFragments are valid. It doesn't check if the UID is authorised
 func decryptClientInfo(fragments authFragments, serverTime time.Time) (info ClientInfo, err error) {
 	var plaintext []byte
-	plaintext, err = common.AESGCMDecrypt(fragments.randPubKey[0:12], fragments.sharedSecret[:], fragments.ciphertextWithTag[:])
+	plaintext, err = common.AESGCMDecrypt(fragments.random[0:12], fragments.sharedSecret[:], fragments.ciphertextWithTag[:])
 	if err != nil {
 		return
 	}
@@ -68,12 +68,12 @@ var ErrBadDecryption = errors.New("decryption/authentication failure")
 // is authorised. It also returns a finisher callback function to be called when the caller wishes to proceed with
 // the handshake
 func AuthFirstPacket(firstPacket []byte, transport Transport, sta *State) (info ClientInfo, finisher Responder, err error) {
-	fragments, finisher, err := transport.processFirstPacket(firstPacket, sta.StaticPv)
+	fragments, finisher, err := transport.processFirstPacket(firstPacket, sta.KeyExchanger)
 	if err != nil {
 		return
 	}
 
-	if sta.registerRandom(fragments.randPubKey) {
+	if sta.registerRandom(fragments.random) {
 		err = ErrReplay
 		return
 	}
