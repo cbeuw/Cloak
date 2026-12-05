@@ -3,9 +3,9 @@ package client
 import (
 	"encoding/binary"
 
-	"github.com/cbeuw/Cloak/internal/common"
-	"github.com/cbeuw/Cloak/internal/ecdh"
 	log "github.com/sirupsen/logrus"
+
+	"github.com/cbeuw/Cloak/internal/common"
 )
 
 const (
@@ -13,7 +13,7 @@ const (
 )
 
 type authenticationPayload struct {
-	randPubKey        [32]byte
+	random            [32]byte
 	ciphertextWithTag [64]byte
 }
 
@@ -28,11 +28,6 @@ func makeAuthenticationPayload(authInfo AuthInfo) (ret authenticationPayload, sh
 		| 16 bytes | 12 bytes       | 1 byte              | 8 bytes     | 4 bytes      | 1 byte | 6 bytes    |
 		+----------+----------------+---------------------+-------------+--------------+--------+------------+
 	*/
-	ephPv, ephPub, err := ecdh.GenerateKey(authInfo.WorldState.Rand)
-	if err != nil {
-		log.Panicf("failed to generate ephemeral key pair: %v", err)
-	}
-	copy(ret.randPubKey[:], ephPub[:])
 
 	plaintext := make([]byte, 48)
 	copy(plaintext, authInfo.UID)
@@ -45,12 +40,14 @@ func makeAuthenticationPayload(authInfo AuthInfo) (ret authenticationPayload, sh
 		plaintext[41] |= UNORDERED_FLAG
 	}
 
-	secret, err := ecdh.GenerateSharedSecret(ephPv, authInfo.ServerPubKey)
+	sharedSecret, ephPub, err := authInfo.KeyExchanger.GenerateSharedSecret(authInfo.WorldState.Rand)
 	if err != nil {
-		log.Panicf("error in generating shared secret: %v", err)
+		log.Panicf("failed to generate shared secret: %v", err)
+
 	}
-	copy(sharedSecret[:], secret)
-	ciphertextWithTag, _ := common.AESGCMEncrypt(ret.randPubKey[:12], sharedSecret[:], plaintext)
+
+	copy(ret.random[:], ephPub[:])
+	ciphertextWithTag, _ := common.AESGCMEncrypt(ret.random[:12], sharedSecret[:], plaintext)
 	copy(ret.ciphertextWithTag[:], ciphertextWithTag[:])
 	return
 }

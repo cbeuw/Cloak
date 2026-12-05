@@ -11,7 +11,6 @@ import (
 	"github.com/cbeuw/Cloak/internal/common"
 	log "github.com/sirupsen/logrus"
 
-	"github.com/cbeuw/Cloak/internal/ecdh"
 	mux "github.com/cbeuw/Cloak/internal/multiplex"
 )
 
@@ -61,7 +60,7 @@ type AuthInfo struct {
 	ProxyMethod      string
 	EncryptionMethod byte
 	Unordered        bool
-	ServerPubKey     ecdh.X25519PublicKey
+	KeyExchanger     KeyExchanger
 	MockDomain       string
 	WorldState       common.WorldState
 }
@@ -179,13 +178,17 @@ func (raw *RawConfig) ProcessRawConfig(worldState common.WorldState) (local Loca
 		return nullErr("PublicKey")
 	}
 
-	var pub ecdh.X25519PublicKey
-	pub, err = ecdh.UnmarshalPub(raw.PublicKey)
+	var serverPublic *ServerPublic
+	serverPublic, err = ServerPublicFromConfig(raw.PublicKey)
 	if err != nil {
 		return
 	}
 
-	auth.ServerPubKey = pub
+	auth.KeyExchanger, err = serverPublic.ToKeyExchanger()
+	if err != nil {
+		return
+	}
+
 	auth.WorldState = worldState
 
 	// Encryption method

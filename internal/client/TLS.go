@@ -1,11 +1,12 @@
 package client
 
 import (
+	"net"
+	"strings"
+
 	"github.com/cbeuw/Cloak/internal/common"
 	utls "github.com/refraction-networking/utls"
 	log "github.com/sirupsen/logrus"
-	"net"
-	"strings"
 )
 
 const appDataMaxLength = 16401
@@ -117,7 +118,7 @@ func (tls *DirectTLS) Handshake(rawConn net.Conn, authInfo AuthInfo) (sessionKey
 	payload, sharedSecret := makeAuthenticationPayload(authInfo)
 
 	fields := clientHelloFields{
-		random:         payload.randPubKey[:],
+		random:         payload.random[:],
 		sessionId:      payload.ciphertextWithTag[0:32],
 		x25519KeyShare: payload.ciphertextWithTag[32:64],
 		serverName:     authInfo.MockDomain,
