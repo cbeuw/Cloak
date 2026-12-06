@@ -1,7 +1,6 @@
 package client
 
 import (
-	"crypto"
 	"encoding/json"
 	"fmt"
 	"io/ioutil"
@@ -12,7 +11,6 @@ import (
 	"github.com/cbeuw/Cloak/internal/common"
 	log "github.com/sirupsen/logrus"
 
-	"github.com/cbeuw/Cloak/internal/ecdh"
 	mux "github.com/cbeuw/Cloak/internal/multiplex"
 )
 
@@ -62,7 +60,7 @@ type AuthInfo struct {
 	ProxyMethod      string
 	EncryptionMethod byte
 	Unordered        bool
-	ServerPubKey     crypto.PublicKey
+	KeyExchanger     KeyExchanger
 	MockDomain       string
 	WorldState       common.WorldState
 }
@@ -179,12 +177,18 @@ func (raw *RawConfig) ProcessRawConfig(worldState common.WorldState) (local Loca
 	if len(raw.PublicKey) == 0 {
 		return nullErr("PublicKey")
 	}
-	pub, ok := ecdh.Unmarshal(raw.PublicKey)
-	if !ok {
-		err = fmt.Errorf("failed to unmarshal Public key")
+
+	var serverPublic *ServerPublic
+	serverPublic, err = ServerPublicFromConfig(raw.PublicKey)
+	if err != nil {
 		return
 	}
-	auth.ServerPubKey = pub
+
+	auth.KeyExchanger, err = serverPublic.ToKeyExchanger()
+	if err != nil {
+		return
+	}
+
 	auth.WorldState = worldState
 
 	// Encryption method

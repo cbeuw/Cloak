@@ -1,14 +1,12 @@
 package server
 
 import (
-	"crypto"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 
 	"github.com/cbeuw/Cloak/internal/common"
-	"github.com/cbeuw/Cloak/internal/ecdh"
 
 	log "github.com/sirupsen/logrus"
 )
@@ -21,7 +19,7 @@ var ErrBadClientHello = errors.New("non (or malformed) ClientHello")
 
 func (TLS) String() string { return "TLS" }
 
-func (TLS) processFirstPacket(clientHello []byte, privateKey crypto.PrivateKey) (fragments authFragments, respond Responder, err error) {
+func (TLS) processFirstPacket(clientHello []byte, keyExchanger KeyExchanger) (fragments authFragments, respond Responder, err error) {
 	ch, err := parseClientHello(clientHello)
 	if err != nil {
 		log.Debug(err)
@@ -29,7 +27,7 @@ func (TLS) processFirstPacket(clientHello []byte, privateKey crypto.PrivateKey) 
 		return
 	}
 
-	fragments, err = TLS{}.unmarshalClientHello(ch, privateKey)
+	fragments, err = TLS{}.unmarshalClientHello(ch, keyExchanger)
 	if err != nil {
 		err = fmt.Errorf("failed to unmarshal ClientHello into authFragments: %v", err)
 		return
@@ -70,32 +68,28 @@ func (TLS) makeResponder(clientHelloSessionId []byte, sharedSecret [32]byte) Res
 	return respond
 }
 
-func (TLS) unmarshalClientHello(ch *ClientHello, staticPv crypto.PrivateKey) (fragments authFragments, err error) {
-	copy(fragments.randPubKey[:], ch.random)
-	ephPub, ok := ecdh.Unmarshal(fragments.randPubKey[:])
-	if !ok {
-		err = ErrInvalidPubKey
-		return
-	}
+func (TLS) unmarshalClientHello(ch *ClientHello, keyExchanger KeyExchanger) (authFragments, error) {
+	var fragments authFragments
+	copy(fragments.random[:], ch.random)
 
-	var sharedSecret []byte
-	sharedSecret, err = ecdh.GenerateSharedSecret(staticPv, ephPub)
+	sharedSecret, err := keyExchanger.SharedSecretFromClientHello(ch)
 	if err != nil {
-		return
+		return fragments, err
 	}
 
-	copy(fragments.sharedSecret[:], sharedSecret)
+	fragments.sharedSecret = sharedSecret
+
 	var keyShare []byte
 	keyShare, err = parseKeyShare(ch.extensions[[2]byte{0x00, 0x33}])
 	if err != nil {
-		return
+		return fragments, err
 	}
 
 	ctxTag := append(ch.sessionId, keyShare...)
 	if len(ctxTag) != 64 {
-		err = fmt.Errorf("%v: %v", ErrCiphertextLength, len(ctxTag))
-		return
+		err = fmt.Errorf("%w: %v", ErrCiphertextLength, len(ctxTag))
+		return fragments, err
 	}
 	copy(fragments.ciphertextWithTag[:], ctxTag)
-	return
+	return fragments, nil
 }

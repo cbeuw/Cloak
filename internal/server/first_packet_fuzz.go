@@ -22,7 +22,7 @@ type rfpReturnValue_fuzz struct {
 func Fuzz(data []byte) int {
 	var bypassUID [16]byte
 
-	var pv [32]byte
+	var x25519 X25519KeyExchanger
 
 	sta := &State{
 		BypassUID: map[[16]byte]struct{}{
@@ -31,9 +31,9 @@ func Fuzz(data []byte) int {
 		ProxyBook: map[string]net.Addr{
 			"shadowsocks": nil,
 		},
-		UsedRandom: map[[32]byte]int64{},
-		StaticPv:   &pv,
-		WorldState: common.RealWorldState,
+		UsedRandom:   map[[32]byte]int64{},
+		KeyExchanger: &x25519,
+		WorldState:   common.RealWorldState,
 	}
 
 	rfp := func(conn net.Conn, buf []byte, retChan chan<- rfpReturnValue_fuzz) {

@@ -3,7 +3,6 @@ package server
 import (
 	"bufio"
 	"bytes"
-	"crypto"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -12,32 +11,40 @@ import (
 	"net/http"
 
 	"github.com/cbeuw/Cloak/internal/common"
-	"github.com/cbeuw/Cloak/internal/ecdh"
 )
+
+var ErrBadGET = errors.New("non (or malformed) HTTP GET")
 
 type WebSocket struct{}
 
 func (WebSocket) String() string { return "WebSocket" }
 
-func (WebSocket) processFirstPacket(reqPacket []byte, privateKey crypto.PrivateKey) (fragments authFragments, respond Responder, err error) {
-	var req *http.Request
-	req, err = http.ReadRequest(bufio.NewReader(bytes.NewBuffer(reqPacket)))
-	if err != nil {
-		err = fmt.Errorf("failed to parse first HTTP GET: %v", err)
-		return
-	}
-	var hiddenData []byte
-	hiddenData, err = base64.StdEncoding.DecodeString(req.Header.Get("hidden"))
+func (WebSocket) processFirstPacket(reqPacket []byte, keyExchanger KeyExchanger) (authFragments, Responder, error) {
+	var fragments authFragments
 
-	fragments, err = WebSocket{}.unmarshalHidden(hiddenData, privateKey)
+	req, err := http.ReadRequest(bufio.NewReader(bytes.NewBuffer(reqPacket)))
 	if err != nil {
-		err = fmt.Errorf("failed to unmarshal hidden data from WS into authFragments: %v", err)
-		return
+		return fragments, nil, fmt.Errorf("%w: failed to parse first HTTP GET: %w", ErrBadGET, err)
 	}
 
-	respond = WebSocket{}.makeResponder(reqPacket, fragments.sharedSecret)
+	hiddenStr := req.Header.Get("hidden")
+	if len(hiddenStr) == 0 {
+		return fragments, nil, fmt.Errorf("%w: no hidden header", ErrBadGET)
+	}
 
-	return
+	hiddenData, err := base64.StdEncoding.DecodeString(hiddenStr)
+	if err != nil {
+		return fragments, nil, fmt.Errorf("%w: failed to decode hidden data: %w", ErrBadGET, err)
+	}
+
+	fragments, err = WebSocket{}.unmarshalHidden(hiddenData, keyExchanger)
+	if err != nil {
+		return fragments, nil, fmt.Errorf("%w: failed to unmarshal hidden data from WS into authFragments", err)
+	}
+
+	respond := WebSocket{}.makeResponder(reqPacket, fragments.sharedSecret)
+
+	return fragments, respond, nil
 }
 
 func (WebSocket) makeResponder(reqPacket []byte, sharedSecret [32]byte) Responder {
@@ -70,34 +77,25 @@ func (WebSocket) makeResponder(reqPacket []byte, sharedSecret [32]byte) Responde
 	return respond
 }
 
-var ErrBadGET = errors.New("non (or malformed) HTTP GET")
+func (WebSocket) unmarshalHidden(hidden []byte, keyExchanger KeyExchanger) (authFragments, error) {
+	var fragments authFragments
 
-func (WebSocket) unmarshalHidden(hidden []byte, staticPv crypto.PrivateKey) (fragments authFragments, err error) {
 	if len(hidden) < 96 {
-		err = ErrBadGET
-		return
+		return fragments, fmt.Errorf("%w: hidden is too short, length: %v", ErrBadGET, len(hidden))
 	}
 
-	copy(fragments.randPubKey[:], hidden[0:32])
-	ephPub, ok := ecdh.Unmarshal(fragments.randPubKey[:])
-	if !ok {
-		err = ErrInvalidPubKey
-		return
-	}
-
-	var sharedSecret []byte
-	sharedSecret, err = ecdh.GenerateSharedSecret(staticPv, ephPub)
+	copy(fragments.random[:], hidden[0:32])
+	sharedSecret, err := keyExchanger.SharedSecretFromPubKey(fragments.random[:])
 	if err != nil {
-		return
+		return fragments, fmt.Errorf("%w: failed to derive shared secret from public key", err)
 	}
 
-	copy(fragments.sharedSecret[:], sharedSecret)
+	fragments.sharedSecret = sharedSecret
 
 	if len(hidden[32:]) != 64 {
-		err = fmt.Errorf("%v: %v", ErrCiphertextLength, len(hidden[32:]))
-		return
+		return fragments, fmt.Errorf("%v: %v", ErrCiphertextLength, len(hidden[32:]))
 	}
 
 	copy(fragments.ciphertextWithTag[:], hidden[32:])
-	return
+	return fragments, nil
 }
