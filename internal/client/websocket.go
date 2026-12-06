@@ -46,9 +46,9 @@ func (ws *WSOverTLS) Handshake(rawConn net.Conn, authInfo AuthInfo) (sessionKey 
 		return sessionKey, fmt.Errorf("failed to parse ws url: %v", err)
 	}
 
-	payload, sharedSecret := makeAuthenticationPayload(authInfo)
+	hidden, sharedSecret := makeWSHidden(authInfo)
 	header := http.Header{}
-	header.Add("hidden", base64.StdEncoding.EncodeToString(append(payload.random[:], payload.ciphertextWithTag[:]...)))
+	header.Add("hidden", base64.StdEncoding.EncodeToString(hidden))
 	c, _, err := websocket.NewClient(uconn, u, header, 16480, 16480)
 	if err != nil {
 		return sessionKey, fmt.Errorf("failed to handshake: %v", err)
