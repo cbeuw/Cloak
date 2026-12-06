@@ -114,12 +114,16 @@ func main() {
 			return
 		}
 		if *genKeyPairScript || *genKeyPairHuman {
-			pub, pv := generateKeyPair()
+			pub, pv, err := generateX25519KeyPair()
+			if err != nil {
+				log.Fatalf("failed to generate keypair: %v", err)
+			}
+
 			if *genKeyPairScript {
 				fmt.Printf("%v,%v\n", pub, pv)
 			} else {
-				fmt.Printf("\x1B[36mYour PUBLIC key is:\x1B[0m %65s\n", pub)
-				fmt.Printf("\x1B[33mYour PRIVATE key is (keep it secret):\x1B[0m %47s\n", pv)
+				fmt.Printf("\x1B[36mYour PUBLIC key is:\x1B[0m %s\n", pub)
+				fmt.Printf("\x1B[33mYour PRIVATE key is (keep it secret):\x1B[0m %s\n", pv)
 			}
 			return
 		}

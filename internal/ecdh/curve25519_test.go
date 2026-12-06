@@ -30,7 +30,6 @@ package ecdh
 
 import (
 	"bytes"
-	"crypto"
 	"crypto/rand"
 	"io"
 	"testing"
@@ -48,9 +47,14 @@ func TestErrors(t *testing.T) {
 		t.Error("GenerateKey should return error")
 	}
 
-	_, ok := Unmarshal([]byte{1})
-	if ok {
-		t.Error("Unmarshal should return false")
+	_, err = UnmarshalPriv([]byte{1})
+	if err == nil {
+		t.Error("UnmarshalPriv should return error")
+	}
+
+	_, err = UnmarshalPub([]byte{1})
+	if err == nil {
+		t.Error("UnmarshalPub should return error")
 	}
 }
 
@@ -61,11 +65,9 @@ func BenchmarkCurve25519(b *testing.B) {
 }
 
 func testECDH(t testing.TB) {
-	var privKey1, privKey2 crypto.PrivateKey
-	var pubKey1, pubKey2 crypto.PublicKey
-	var pubKey1Buf, pubKey2Buf []byte
+	var privKey1, privKey2 X25519PrivateKey
+	var pubKey1, pubKey2 X25519PublicKey
 	var err error
-	var ok bool
 	var secret1, secret2 []byte
 
 	privKey1, pubKey1, err = GenerateKey(rand.Reader)
@@ -75,19 +77,6 @@ func testECDH(t testing.TB) {
 	privKey2, pubKey2, err = GenerateKey(rand.Reader)
 	if err != nil {
 		t.Error(err)
-	}
-
-	pubKey1Buf = Marshal(pubKey1)
-	pubKey2Buf = Marshal(pubKey2)
-
-	pubKey1, ok = Unmarshal(pubKey1Buf)
-	if !ok {
-		t.Fatalf("Unmarshal does not work")
-	}
-
-	pubKey2, ok = Unmarshal(pubKey2Buf)
-	if !ok {
-		t.Fatalf("Unmarshal does not work")
 	}
 
 	secret1, err = GenerateSharedSecret(privKey1, pubKey2)

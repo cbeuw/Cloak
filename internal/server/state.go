@@ -1,7 +1,6 @@
 package server
 
 import (
-	"crypto"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -35,8 +34,8 @@ type State struct {
 	WorldState common.WorldState
 	AdminUID   []byte
 
-	BypassUID map[[16]byte]struct{}
-	StaticPv  crypto.PrivateKey
+	BypassUID    map[[16]byte]struct{}
+	KeyExchanger KeyExchanger
 
 	// TODO: this doesn't have to be a net.Addr; resolution is done in Dial automatically
 	RedirHost   net.Addr
@@ -178,9 +177,19 @@ func InitState(preParse RawConfig, worldState common.WorldState) (sta *State, er
 		err = fmt.Errorf("must have a valid private key. Run `ck-server -key` to generate one")
 		return
 	}
-	var pv [32]byte
-	copy(pv[:], preParse.PrivateKey)
-	sta.StaticPv = &pv
+
+	var serverSecret *ServerSecret
+	serverSecret, err = ServerSecretFromConfig(preParse.PrivateKey)
+	if err != nil {
+		err = fmt.Errorf("%w: unable to parse private key", err)
+		return
+	}
+
+	sta.KeyExchanger, err = serverSecret.ToKeyExchanger()
+	if err != nil {
+		err = fmt.Errorf("unable to parse private key: %v", err)
+		return
+	}
 
 	sta.AdminUID = preParse.AdminUID
 
