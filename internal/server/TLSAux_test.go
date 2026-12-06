@@ -4,6 +4,10 @@ import (
 	"bytes"
 	"encoding/hex"
 	"testing"
+
+	utls "github.com/refraction-networking/utls"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestParseClientHello(t *testing.T) {
@@ -51,4 +55,73 @@ func TestParseClientHello(t *testing.T) {
 			return
 		}
 	})
+}
+
+func TestParseKeyShare(t *testing.T) {
+	t.Parallel()
+
+	t.Run("multiple entries from ClientHello", func(t *testing.T) {
+		t.Parallel()
+		chBytes, err := hex.DecodeString("1603010200010001fc03034986187cfaf4c55866a0d9b68f82505fd694a3f0fbf21ca3dcf260baad91d75e20c10e2d2c66f4f9366296678550ed769aa0c41cae7e5f480f59bd929b747ee48d0024130113031302c02bc02fcca9cca8c02cc030c00ac009c013c01400330039002f0035000a0100018f00000011000f00000c7777772e62696e672e636f6d00170000ff01000100000a000e000c001d00170018001901000101000b00020100002300000010000e000c02683208687474702f312e310005000501000000000033006b0069001d00208d7d5a544a72e67adb1bacde46aa147b086f714c073f8335688dc13b2a032986001700414e06fb9a27480a93159f3d6273afebb4d307c4a734d7107d883b6edacb58f7d289a95ad8aaedef1b5f76fe09267a14e6bee2b6db4506b43cf0a410a4645105f79f002b0009080304030303020301000d0018001604030503060308040805080604010501060102030201002d00020101001c00024001001500920000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000")
+		require.NoError(t, err)
+		ch, err := parseClientHello(chBytes)
+		require.NoError(t, err)
+
+		entries, err := ch.parseKeyShare()
+		require.NoError(t, err)
+
+		expectedX25519, err := hex.DecodeString("8d7d5a544a72e67adb1bacde46aa147b086f714c073f8335688dc13b2a032986")
+		require.NoError(t, err)
+		expectedP256, err := hex.DecodeString("4e06fb9a27480a93159f3d6273afebb4d307c4a734d7107d883b6edacb58f7d289a95ad8aaedef1b5f76fe09267a14e6bee2b6db4506b43cf0a410a4645105f79f")
+		require.NoError(t, err)
+
+		assert.Equal(t, KeyShareEntries{
+			utls.X25519:    expectedX25519,
+			utls.CurveP256: expectedP256,
+		}, entries)
+	})
+
+	t.Run("empty client_shares", func(t *testing.T) {
+		t.Parallel()
+		ch := &ClientHello{
+			extensions: map[[2]byte][]byte{
+				keyShareExt: {0x00, 0x00},
+			},
+		}
+		entries, err := ch.parseKeyShare()
+		require.NoError(t, err)
+		assert.Empty(t, entries)
+	})
+
+	t.Run("missing extension", func(t *testing.T) {
+		t.Parallel()
+		ch := &ClientHello{extensions: map[[2]byte][]byte{}}
+		_, err := ch.parseKeyShare()
+		assert.Error(t, err)
+	})
+
+	malformedCases := []struct {
+		name string
+		data []byte
+	}{
+		{"too short for totalLen", []byte{0x00}},
+		{"totalLen exceeds payload", []byte{0x00, 0x05, 0x00, 0x1d}},
+		{"trailing bytes after totalLen", []byte{0x00, 0x00, 0xff}},
+		{"truncated entry header", []byte{0x00, 0x02, 0x00, 0x1d}},
+		{"truncated entry payload", []byte{0x00, 0x05, 0x00, 0x1d, 0x00, 0x02, 0xaa}},
+		{"zero length key_exchange", []byte{0x00, 0x04, 0x00, 0x1d, 0x00, 0x00}},
+		{"duplicate group", []byte{0x00, 0x0a, 0x00, 0x1d, 0x00, 0x01, 0xaa, 0x00, 0x1d, 0x00, 0x01, 0xbb}},
+	}
+	for _, tc := range malformedCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ch := &ClientHello{
+				extensions: map[[2]byte][]byte{
+					keyShareExt: tc.data,
+				},
+			}
+			_, err := ch.parseKeyShare()
+			assert.Error(t, err)
+		})
+	}
 }

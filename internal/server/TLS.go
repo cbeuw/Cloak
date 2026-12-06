@@ -7,7 +7,7 @@ import (
 	"net"
 
 	"github.com/cbeuw/Cloak/internal/common"
-
+	utls "github.com/refraction-networking/utls"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -79,10 +79,16 @@ func (TLS) unmarshalClientHello(ch *ClientHello, keyExchanger KeyExchanger) (aut
 
 	fragments.sharedSecret = sharedSecret
 
-	var keyShare []byte
-	keyShare, err = parseKeyShare(ch.extensions[[2]byte{0x00, 0x33}])
+	keyShares, err := ch.parseKeyShare()
 	if err != nil {
 		return fragments, err
+	}
+	keyShare, ok := keyShares[utls.X25519]
+	if !ok {
+		return fragments, errors.New("x25519 does not exist")
+	}
+	if len(keyShare) != 32 {
+		return fragments, fmt.Errorf("key share length should be 32, instead of %v", len(keyShare))
 	}
 
 	ctxTag := append(ch.sessionId, keyShare...)

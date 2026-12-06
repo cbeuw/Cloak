@@ -7,7 +7,17 @@ import (
 	"fmt"
 
 	"github.com/cbeuw/Cloak/internal/common"
+	utls "github.com/refraction-networking/utls"
 )
+
+var (
+	errKeyShareNotExists = errors.New("key_share extension does not exist")
+	errMalformedKeyShare = errors.New("malformed key_share")
+)
+
+type KeyShareEntries = map[utls.CurveID][]byte
+
+var keyShareExt = [2]byte{0x00, 0x33}
 
 // ClientHello contains every field in a ClientHello message
 type ClientHello struct {
@@ -23,6 +33,42 @@ type ClientHello struct {
 	compressionMethods    []byte
 	extensionsLen         int
 	extensions            map[[2]byte][]byte
+}
+
+func (ch *ClientHello) parseKeyShare() (KeyShareEntries, error) {
+	input, ok := ch.extensions[keyShareExt]
+	if !ok {
+		return nil, errKeyShareNotExists
+	}
+	if len(input) < 2 {
+		return nil, fmt.Errorf("%w: too short", errMalformedKeyShare)
+	}
+	totalLen := int(u16(input[0:2]))
+	if len(input) != 2+totalLen {
+		return nil, fmt.Errorf("%w: real length %d != announced length %d", errMalformedKeyShare, len(input), 2+totalLen)
+	}
+
+	ret := make(KeyShareEntries)
+	// 2 bytes "client key share length"
+	pointer := 2
+	for pointer < len(input) {
+		if pointer+4 > len(input) {
+			return nil, fmt.Errorf("%w: too short", errMalformedKeyShare)
+		}
+		group := utls.CurveID(u16(input[pointer : pointer+2]))
+		pointer += 2
+		length := int(u16(input[pointer : pointer+2]))
+		pointer += 2
+		if length == 0 || pointer+length > len(input) {
+			return nil, fmt.Errorf("%w: too short", errMalformedKeyShare)
+		}
+		if _, exists := ret[group]; exists {
+			return nil, fmt.Errorf("%w: duplicate group %d", errMalformedKeyShare, group)
+		}
+		ret[group] = input[pointer : pointer+length]
+		pointer += length
+	}
+	return ret, nil
 }
 
 var u16 = binary.BigEndian.Uint16
@@ -48,35 +94,6 @@ func parseExtensions(input []byte) (ret map[[2]byte][]byte, err error) {
 		ret[typ] = data
 	}
 	return ret, err
-}
-
-func parseKeyShare(input []byte) (ret []byte, err error) {
-	defer func() {
-		if r := recover(); r != nil {
-			err = errors.New("malformed key_share")
-		}
-	}()
-	totalLen := int(u16(input[0:2]))
-	// 2 bytes "client key share length"
-	pointer := 2
-	for pointer < totalLen {
-		if bytes.Equal([]byte{0x00, 0x1d}, input[pointer:pointer+2]) {
-			// skip "key exchange length"
-			pointer += 2
-			length := int(u16(input[pointer : pointer+2]))
-			pointer += 2
-			if length != 32 {
-				return nil, fmt.Errorf("key share length should be 32, instead of %v", length)
-			}
-			return input[pointer : pointer+length], nil
-		}
-		pointer += 2
-		length := int(u16(input[pointer : pointer+2]))
-		pointer += 2
-		_ = input[pointer : pointer+length]
-		pointer += length
-	}
-	return nil, errors.New("x25519 does not exist")
 }
 
 // addRecordLayer adds record layer to data
