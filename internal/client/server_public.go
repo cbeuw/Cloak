@@ -1,13 +1,13 @@
 package client
 
 import (
+	"crypto/ecdh"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
 
 	"github.com/cbeuw/Cloak/internal/common"
-	"github.com/cbeuw/Cloak/internal/ecdh"
 )
 
 var (
@@ -52,7 +52,7 @@ func ServerPublicFromConfig(b []byte) (*ServerPublic, error) {
 func (serverPublic *ServerPublic) ToKeyExchanger() (KeyExchanger, error) {
 	switch serverPublic.Type {
 	case common.X25519:
-		pub, err := ecdh.UnmarshalPub(serverPublic.Public)
+		pub, err := ecdh.X25519().NewPublicKey(serverPublic.Public)
 		if err != nil {
 			return nil, fmt.Errorf("creating key exchanger: %w", err)
 		}
@@ -69,18 +69,25 @@ type KeyExchanger interface {
 }
 
 type X25519KeyExchanger struct {
-	serverPublic ecdh.X25519PublicKey
+	serverPublic *ecdh.PublicKey
 }
 
 func (x *X25519KeyExchanger) GenerateSharedSecret(rand io.Reader) ([32]byte, []byte, error) {
-	ephPv, ephPub, err := ecdh.GenerateKey(rand)
+	// Read from rand and use NewPrivateKey rather than GenerateKey so deterministic
+	// WorldState.Rand readers (e.g. in tests) are respected; Go 1.26+ ignores the
+	// rand argument to GenerateKey.
+	var ephPvBytes [32]byte
+	if _, err := io.ReadFull(rand, ephPvBytes[:]); err != nil {
+		return [32]byte{}, nil, fmt.Errorf("failed to generate ephemeral key pair: %w", err)
+	}
+	ephPv, err := ecdh.X25519().NewPrivateKey(ephPvBytes[:])
 	if err != nil {
 		return [32]byte{}, nil, fmt.Errorf("failed to generate ephemeral key pair: %w", err)
 	}
 
-	secret, err := ecdh.GenerateSharedSecret(ephPv, x.serverPublic)
+	secret, err := ephPv.ECDH(x.serverPublic)
 	if err != nil {
 		return [32]byte{}, nil, fmt.Errorf("failed to generate shared secret: %w", err)
 	}
-	return common.ToSharedSecret(secret), ephPub[:], nil
+	return common.ToSharedSecret(secret), ephPv.PublicKey().Bytes(), nil
 }

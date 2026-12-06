@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/ecdh"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json/v2"
@@ -8,7 +9,6 @@ import (
 
 	"github.com/cbeuw/Cloak/internal/client"
 	"github.com/cbeuw/Cloak/internal/common"
-	"github.com/cbeuw/Cloak/internal/ecdh"
 	"github.com/cbeuw/Cloak/internal/server"
 )
 
@@ -19,14 +19,14 @@ func generateUID() string {
 }
 
 func generateX25519KeyPair() (string, string, error) {
-	staticPv, staticPub, err := ecdh.GenerateKey(rand.Reader)
+	staticPv, err := ecdh.X25519().GenerateKey(rand.Reader)
 	if err != nil {
 		return "", "", err
 	}
 
 	serverSecret := server.ServerSecret{
 		Type:   common.X25519,
-		Secret: staticPv[:],
+		Secret: staticPv.Bytes(),
 	}
 
 	serverSecretJson, err := json.Marshal(serverSecret)
@@ -36,7 +36,7 @@ func generateX25519KeyPair() (string, string, error) {
 
 	serverPublic := client.ServerPublic{
 		Type:   common.X25519,
-		Public: staticPub[:],
+		Public: staticPv.PublicKey().Bytes(),
 	}
 
 	serverPublicJson, err := json.Marshal(serverPublic)

@@ -1,12 +1,12 @@
 package server
 
 import (
+	"crypto/ecdh"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
 
 	"github.com/cbeuw/Cloak/internal/common"
-	"github.com/cbeuw/Cloak/internal/ecdh"
 )
 
 var (
@@ -53,7 +53,7 @@ func ServerSecretFromConfig(b []byte) (*ServerSecret, error) {
 func (serverSecret *ServerSecret) ToKeyExchanger() (KeyExchanger, error) {
 	switch serverSecret.Type {
 	case common.X25519:
-		pv, err := ecdh.UnmarshalPriv(serverSecret.Secret)
+		pv, err := ecdh.X25519().NewPrivateKey(serverSecret.Secret)
 		if err != nil {
 			return nil, fmt.Errorf("creating key exchanger: %w", err)
 		}
@@ -71,7 +71,7 @@ type KeyExchanger interface {
 }
 
 type X25519KeyExchanger struct {
-	staticPv ecdh.X25519PrivateKey
+	staticPv *ecdh.PrivateKey
 }
 
 // SharedSecretFromClientHello derives shared secret from a ClientHello handshake message
@@ -81,13 +81,12 @@ func (x *X25519KeyExchanger) SharedSecretFromClientHello(ch *ClientHello) ([32]b
 
 // SharedSecretFromPubKey derives shared secret from the public key share material
 func (x *X25519KeyExchanger) SharedSecretFromPubKey(pub []byte) ([32]byte, error) {
-	ephPub, err := ecdh.UnmarshalPub(pub)
+	ephPub, err := ecdh.X25519().NewPublicKey(pub)
 	if err != nil {
 		return [32]byte{}, err
 	}
 
-	var sharedSecret []byte
-	sharedSecret, err = ecdh.GenerateSharedSecret(x.staticPv, ephPub)
+	sharedSecret, err := x.staticPv.ECDH(ephPub)
 	if err != nil {
 		return [32]byte{}, err
 	}

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"crypto/ecdh"
 	"encoding/hex"
 	"fmt"
 	"testing"
@@ -11,8 +12,10 @@ import (
 
 func x25519KeyExchanger() KeyExchanger {
 	pvBytes, _ := hex.DecodeString("10de5a3c4a4d04efafc3e06d1506363a72bd6d053baef123e6a9a79a0c04b547")
-	var pv [32]byte
-	copy(pv[:], pvBytes)
+	pv, err := ecdh.X25519().NewPrivateKey(pvBytes)
+	if err != nil {
+		panic(err)
+	}
 	return &X25519KeyExchanger{staticPv: pv}
 }
 
