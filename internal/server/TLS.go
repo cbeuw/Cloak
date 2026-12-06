@@ -7,7 +7,6 @@ import (
 	"net"
 
 	"github.com/cbeuw/Cloak/internal/common"
-
 	log "github.com/sirupsen/logrus"
 )
 
@@ -27,7 +26,7 @@ func (TLS) processFirstPacket(clientHello []byte, keyExchanger KeyExchanger) (fr
 		return
 	}
 
-	fragments, err = TLS{}.unmarshalClientHello(ch, keyExchanger)
+	fragments, err = keyExchanger.AuthFragmentFromClientHello(ch)
 	if err != nil {
 		err = fmt.Errorf("failed to unmarshal ClientHello into authFragments: %v", err)
 		return
@@ -66,30 +65,4 @@ func (TLS) makeResponder(clientHelloSessionId []byte, sharedSecret [32]byte) Res
 		return
 	}
 	return respond
-}
-
-func (TLS) unmarshalClientHello(ch *ClientHello, keyExchanger KeyExchanger) (authFragments, error) {
-	var fragments authFragments
-	copy(fragments.random[:], ch.random)
-
-	sharedSecret, err := keyExchanger.SharedSecretFromClientHello(ch)
-	if err != nil {
-		return fragments, err
-	}
-
-	fragments.sharedSecret = sharedSecret
-
-	var keyShare []byte
-	keyShare, err = parseKeyShare(ch.extensions[[2]byte{0x00, 0x33}])
-	if err != nil {
-		return fragments, err
-	}
-
-	ctxTag := append(ch.sessionId, keyShare...)
-	if len(ctxTag) != 64 {
-		err = fmt.Errorf("%w: %v", ErrCiphertextLength, len(ctxTag))
-		return fragments, err
-	}
-	copy(fragments.ciphertextWithTag[:], ctxTag)
-	return fragments, nil
 }

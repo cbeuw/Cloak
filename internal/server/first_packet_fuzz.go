@@ -4,6 +4,7 @@
 package server
 
 import (
+	"crypto/ecdh"
 	"errors"
 	"net"
 	"time"
@@ -22,7 +23,11 @@ type rfpReturnValue_fuzz struct {
 func Fuzz(data []byte) int {
 	var bypassUID [16]byte
 
-	var x25519 X25519KeyExchanger
+	pv, err := ecdh.X25519().NewPrivateKey(make([]byte, 32))
+	if err != nil {
+		panic(err)
+	}
+	x25519 := X25519KeyExchanger{staticPv: pv}
 
 	sta := &State{
 		BypassUID: map[[16]byte]struct{}{
@@ -55,7 +60,7 @@ func Fuzz(data []byte) int {
 		return 1
 	}
 
-	_, _, err := AuthFirstPacket(buf[:ret.n], ret.transport, sta)
+	_, _, err = AuthFirstPacket(buf[:ret.n], ret.transport, sta)
 
 	if !errors.Is(err, ErrReplay) && !errors.Is(err, ErrBadDecryption) {
 		return 1

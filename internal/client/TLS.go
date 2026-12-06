@@ -1,8 +1,10 @@
 package client
 
 import (
+	"bytes"
+	"errors"
+	"fmt"
 	"net"
-	"strings"
 
 	"github.com/cbeuw/Cloak/internal/common"
 	utls "github.com/refraction-networking/utls"
@@ -11,11 +13,16 @@ import (
 
 const appDataMaxLength = 16401
 
+type keyShare struct {
+	group utls.CurveID
+	key   []byte
+}
+
 type clientHelloFields struct {
-	random         []byte
-	sessionId      []byte
-	x25519KeyShare []byte
-	serverName     string
+	random     []byte
+	sessionId  []byte
+	keyShares  []keyShare
+	serverName string
 }
 
 type browser int
@@ -65,20 +72,10 @@ func randomServerName() string {
 	return string(name) + "." + common.RandItem(topLevelDomains)
 }
 
-func buildClientHello(browser browser, fields clientHelloFields) ([]byte, error) {
+func buildClientHello(helloID utls.ClientHelloID, fields clientHelloFields) ([]byte, error) {
 	// We don't use utls to handle connections (as it'll attempt a real TLS negotiation)
 	// We only want it to build the ClientHello locally
 	fakeConn := net.TCPConn{}
-	var helloID utls.ClientHelloID
-	switch browser {
-	case chrome:
-		helloID = utls.HelloChrome_Auto
-	case firefox:
-		helloID = utls.HelloFirefox_Auto
-	case safari:
-		helloID = utls.HelloSafari_Auto
-	}
-
 	uclient := utls.UClient(&fakeConn, &utls.Config{ServerName: fields.serverName}, helloID)
 	if err := uclient.BuildHandshakeState(); err != nil {
 		return []byte{}, err
@@ -90,21 +87,54 @@ func buildClientHello(browser browser, fields clientHelloFields) ([]byte, error)
 	uclient.HandshakeState.Hello.SessionId = make([]byte, 32)
 	copy(uclient.HandshakeState.Hello.SessionId, fields.sessionId)
 
-	// Find the X25519 key share and overwrite it
-	var extIndex int
-	var keyShareIndex int
-	for i, ext := range uclient.Extensions {
-		ext, ok := ext.(*utls.KeyShareExtension)
-		if ok {
-			extIndex = i
-			for j, keyShare := range ext.KeyShares {
-				if keyShare.Group == utls.X25519 {
-					keyShareIndex = j
-				}
+	// Overwrite the requested key shares
+	if len(fields.keyShares) > 0 {
+		var keyShareExt *utls.KeyShareExtension
+		for _, ext := range uclient.Extensions {
+			if ksExt, ok := ext.(*utls.KeyShareExtension); ok {
+				keyShareExt = ksExt
+				break
+			}
+		}
+		if keyShareExt == nil {
+			return []byte{}, errors.New("key share extension not found")
+		}
+
+		keyShareMap := make(map[utls.CurveID]*utls.KeyShare, len(keyShareExt.KeyShares))
+		for i := range keyShareExt.KeyShares {
+			ks := &keyShareExt.KeyShares[i]
+			keyShareMap[ks.Group] = ks
+		}
+
+		// Detect whether the browser preset aliases the classical X25519 share
+		// with the trailing 32 bytes of X25519MLKEM768 (e.g. Firefox).
+		hybridKs, hasHybrid := keyShareMap[utls.X25519MLKEM768]
+		x25519Ks, hasX25519 := keyShareMap[utls.X25519]
+		x25519Aliased := hasHybrid && hasX25519 &&
+			len(hybridKs.Data) >= 32 && len(x25519Ks.Data) == 32 &&
+			bytes.Equal(hybridKs.Data[len(hybridKs.Data)-32:], x25519Ks.Data)
+
+		overridden := make(map[utls.CurveID]bool, len(fields.keyShares))
+		for _, ks := range fields.keyShares {
+			utlsKs, ok := keyShareMap[ks.group]
+			if !ok {
+				return []byte{}, fmt.Errorf("key share group %v not found", ks.group)
+			}
+			if len(ks.key) != len(utlsKs.Data) {
+				return []byte{}, fmt.Errorf("key share length mismatch for group %v: got %d, want %d", ks.group, len(ks.key), len(utlsKs.Data))
+			}
+			copy(utlsKs.Data, ks.key)
+			overridden[ks.group] = true
+		}
+
+		if x25519Aliased {
+			if overridden[utls.X25519] && !overridden[utls.X25519MLKEM768] {
+				copy(hybridKs.Data[len(hybridKs.Data)-32:], x25519Ks.Data)
+			} else if overridden[utls.X25519MLKEM768] && !overridden[utls.X25519] {
+				copy(x25519Ks.Data, hybridKs.Data[len(hybridKs.Data)-32:])
 			}
 		}
 	}
-	copy(uclient.Extensions[extIndex].(*utls.KeyShareExtension).KeyShares[keyShareIndex].Data, fields.x25519KeyShare)
 
 	if err := uclient.BuildHandshakeState(); err != nil {
 		return []byte{}, err
@@ -112,24 +142,50 @@ func buildClientHello(browser browser, fields clientHelloFields) ([]byte, error)
 	return uclient.HandshakeState.Hello.Raw, nil
 }
 
+func getCurveGroups(helloID utls.ClientHelloID) ([]utls.CurveID, error) {
+	spec, err := utls.UTLSIdToSpec(helloID)
+	if err != nil {
+		return nil, err
+	}
+
+	for _, ext := range spec.Extensions {
+		if ksExt, ok := ext.(*utls.KeyShareExtension); ok {
+			var curves []utls.CurveID
+			for _, ks := range ksExt.KeyShares {
+				if ks.Group == utls.GREASE_PLACEHOLDER {
+					continue
+				}
+				curves = append(curves, ks.Group)
+			}
+			return curves, nil
+		}
+	}
+
+	return nil, errors.New("key share extension not found")
+}
+
 // Handshake handles the TLS handshake for a given conn and returns the sessionKey
 // if the server proceed with Cloak authentication
 func (tls *DirectTLS) Handshake(rawConn net.Conn, authInfo AuthInfo) (sessionKey [32]byte, err error) {
-	payload, sharedSecret := makeAuthenticationPayload(authInfo)
-
-	fields := clientHelloFields{
-		random:         payload.random[:],
-		sessionId:      payload.ciphertextWithTag[0:32],
-		x25519KeyShare: payload.ciphertextWithTag[32:64],
-		serverName:     authInfo.MockDomain,
+	var helloID utls.ClientHelloID
+	switch tls.browser {
+	case chrome:
+		helloID = utls.HelloChrome_Auto
+	case firefox:
+		helloID = utls.HelloFirefox_Auto
+	case safari:
+		helloID = utls.HelloSafari_Auto
 	}
 
-	if strings.EqualFold(fields.serverName, "random") {
-		fields.serverName = randomServerName()
+	groups, err := getCurveGroups(helloID)
+	if err != nil {
+		return
 	}
+
+	fields, sharedSecret := makeClientHelloFields(groups, authInfo)
 
 	var ch []byte
-	ch, err = buildClientHello(tls.browser, fields)
+	ch, err = buildClientHello(helloID, fields)
 	if err != nil {
 		return
 	}

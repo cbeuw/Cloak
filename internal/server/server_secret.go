@@ -1,12 +1,13 @@
 package server
 
 import (
+	"crypto/ecdh"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
 
 	"github.com/cbeuw/Cloak/internal/common"
-	"github.com/cbeuw/Cloak/internal/ecdh"
+	utls "github.com/refraction-networking/utls"
 )
 
 var (
@@ -53,7 +54,7 @@ func ServerSecretFromConfig(b []byte) (*ServerSecret, error) {
 func (serverSecret *ServerSecret) ToKeyExchanger() (KeyExchanger, error) {
 	switch serverSecret.Type {
 	case common.X25519:
-		pv, err := ecdh.UnmarshalPriv(serverSecret.Secret)
+		pv, err := ecdh.X25519().NewPrivateKey(serverSecret.Secret)
 		if err != nil {
 			return nil, fmt.Errorf("creating key exchanger: %w", err)
 		}
@@ -64,32 +65,85 @@ func (serverSecret *ServerSecret) ToKeyExchanger() (KeyExchanger, error) {
 	}
 }
 
-// KeyExchanger contains methods that allows the shared secret to be derived
+// KeyExchanger contains methods that extract authFragments and derive the shared secret
+// from handshake messages
 type KeyExchanger interface {
-	SharedSecretFromClientHello(ch *ClientHello) ([32]byte, error)
-	SharedSecretFromPubKey(pub []byte) ([32]byte, error)
+	AuthFragmentFromClientHello(ch *ClientHello) (authFragments, error)
+	AuthFragmentFromWSHidden(hidden []byte) (authFragments, error)
 }
 
 type X25519KeyExchanger struct {
-	staticPv ecdh.X25519PrivateKey
+	staticPv *ecdh.PrivateKey
 }
 
-// SharedSecretFromClientHello derives shared secret from a ClientHello handshake message
-func (x *X25519KeyExchanger) SharedSecretFromClientHello(ch *ClientHello) ([32]byte, error) {
-	return x.SharedSecretFromPubKey(ch.random)
-}
-
-// SharedSecretFromPubKey derives shared secret from the public key share material
-func (x *X25519KeyExchanger) SharedSecretFromPubKey(pub []byte) ([32]byte, error) {
-	ephPub, err := ecdh.UnmarshalPub(pub)
+// sharedSecretFromPubKey derives shared secret from the public key share material
+func (x *X25519KeyExchanger) sharedSecretFromPubKey(pub []byte) ([32]byte, error) {
+	ephPub, err := ecdh.X25519().NewPublicKey(pub)
 	if err != nil {
 		return [32]byte{}, err
 	}
 
-	var sharedSecret []byte
-	sharedSecret, err = ecdh.GenerateSharedSecret(x.staticPv, ephPub)
+	sharedSecret, err := x.staticPv.ECDH(ephPub)
 	if err != nil {
 		return [32]byte{}, err
 	}
 	return common.ToSharedSecret(sharedSecret), nil
+}
+
+// AuthFragmentFromClientHello extracts authFragments from a ClientHello handshake message
+func (x *X25519KeyExchanger) AuthFragmentFromClientHello(ch *ClientHello) (authFragments, error) {
+	var fragments authFragments
+	copy(fragments.random[:], ch.random)
+
+	keyShares, err := ch.parseKeyShare()
+	if err != nil {
+		return fragments, err
+	}
+	keyShare, ok := keyShares[utls.X25519]
+	if !ok {
+		return fragments, errors.New("x25519 does not exist")
+	}
+	if len(keyShare) != 32 {
+		return fragments, fmt.Errorf("key share length should be 32, instead of %v", len(keyShare))
+	}
+
+	if len(ch.sessionId) != 32 {
+		return fragments, fmt.Errorf("session id length should be 32, instead of %v", len(ch.sessionId))
+	}
+
+	copy(fragments.ciphertextWithTag[:32], ch.sessionId)
+	copy(fragments.ciphertextWithTag[32:64], keyShare)
+
+	sharedSecret, err := x.sharedSecretFromPubKey(ch.random)
+	if err != nil {
+		return fragments, err
+	}
+
+	fragments.sharedSecret = sharedSecret
+
+	return fragments, nil
+}
+
+// AuthFragmentFromWSHidden extracts authFragments from the decoded WebSocket hidden header
+func (x *X25519KeyExchanger) AuthFragmentFromWSHidden(hidden []byte) (authFragments, error) {
+	var fragments authFragments
+
+	if len(hidden) < 96 {
+		return fragments, fmt.Errorf("%w: hidden is too short, length: %v", ErrBadGET, len(hidden))
+	}
+
+	copy(fragments.random[:], hidden[0:32])
+	sharedSecret, err := x.sharedSecretFromPubKey(fragments.random[:])
+	if err != nil {
+		return fragments, fmt.Errorf("%w: failed to derive shared secret from public key", err)
+	}
+
+	fragments.sharedSecret = sharedSecret
+
+	if len(hidden[32:]) != 64 {
+		return fragments, fmt.Errorf("%w: %v", ErrCiphertextLength, len(hidden[32:]))
+	}
+
+	copy(fragments.ciphertextWithTag[:], hidden[32:])
+	return fragments, nil
 }
