@@ -7,7 +7,6 @@ import (
 	"net"
 
 	"github.com/cbeuw/Cloak/internal/common"
-	utls "github.com/refraction-networking/utls"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -27,7 +26,7 @@ func (TLS) processFirstPacket(clientHello []byte, keyExchanger KeyExchanger) (fr
 		return
 	}
 
-	fragments, err = TLS{}.unmarshalClientHello(ch, keyExchanger)
+	fragments, err = keyExchanger.AuthFragmentFromClientHello(ch)
 	if err != nil {
 		err = fmt.Errorf("failed to unmarshal ClientHello into authFragments: %v", err)
 		return
@@ -66,36 +65,4 @@ func (TLS) makeResponder(clientHelloSessionId []byte, sharedSecret [32]byte) Res
 		return
 	}
 	return respond
-}
-
-func (TLS) unmarshalClientHello(ch *ClientHello, keyExchanger KeyExchanger) (authFragments, error) {
-	var fragments authFragments
-	copy(fragments.random[:], ch.random)
-
-	sharedSecret, err := keyExchanger.SharedSecretFromClientHello(ch)
-	if err != nil {
-		return fragments, err
-	}
-
-	fragments.sharedSecret = sharedSecret
-
-	keyShares, err := ch.parseKeyShare()
-	if err != nil {
-		return fragments, err
-	}
-	keyShare, ok := keyShares[utls.X25519]
-	if !ok {
-		return fragments, errors.New("x25519 does not exist")
-	}
-	if len(keyShare) != 32 {
-		return fragments, fmt.Errorf("key share length should be 32, instead of %v", len(keyShare))
-	}
-
-	ctxTag := append(ch.sessionId, keyShare...)
-	if len(ctxTag) != 64 {
-		err = fmt.Errorf("%w: %v", ErrCiphertextLength, len(ctxTag))
-		return fragments, err
-	}
-	copy(fragments.ciphertextWithTag[:], ctxTag)
-	return fragments, nil
 }

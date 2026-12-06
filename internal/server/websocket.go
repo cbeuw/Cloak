@@ -37,7 +37,7 @@ func (WebSocket) processFirstPacket(reqPacket []byte, keyExchanger KeyExchanger)
 		return fragments, nil, fmt.Errorf("%w: failed to decode hidden data: %w", ErrBadGET, err)
 	}
 
-	fragments, err = WebSocket{}.unmarshalHidden(hiddenData, keyExchanger)
+	fragments, err = keyExchanger.AuthFragmentFromWSHidden(hiddenData)
 	if err != nil {
 		return fragments, nil, fmt.Errorf("%w: failed to unmarshal hidden data from WS into authFragments", err)
 	}
@@ -75,27 +75,4 @@ func (WebSocket) makeResponder(reqPacket []byte, sharedSecret [32]byte) Responde
 		return
 	}
 	return respond
-}
-
-func (WebSocket) unmarshalHidden(hidden []byte, keyExchanger KeyExchanger) (authFragments, error) {
-	var fragments authFragments
-
-	if len(hidden) < 96 {
-		return fragments, fmt.Errorf("%w: hidden is too short, length: %v", ErrBadGET, len(hidden))
-	}
-
-	copy(fragments.random[:], hidden[0:32])
-	sharedSecret, err := keyExchanger.SharedSecretFromPubKey(fragments.random[:])
-	if err != nil {
-		return fragments, fmt.Errorf("%w: failed to derive shared secret from public key", err)
-	}
-
-	fragments.sharedSecret = sharedSecret
-
-	if len(hidden[32:]) != 64 {
-		return fragments, fmt.Errorf("%v: %v", ErrCiphertextLength, len(hidden[32:]))
-	}
-
-	copy(fragments.ciphertextWithTag[:], hidden[32:])
-	return fragments, nil
 }
